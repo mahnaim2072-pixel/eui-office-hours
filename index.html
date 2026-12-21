@@ -1,0 +1,2450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EUI — Egypt University of Informatics | Office Hours Portal</title>
+  <meta name="description" content="An office hours portal prototype for Egypt University of Informatics: students get a digital code from a professor's door QR code and watch a live waiting list, doctors call students with an arrival countdown, and a hallway live board shows every office. Blue and white web app with three tabs, like a ticket queue system.">
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter, Cairo (for Arabic EUI wordmark) & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;800&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <!-- QRCode.js for dynamic scannable doctor QR codes -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Tone.js for gentle chime notifications when called -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            arabic: ['Cairo', 'Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            eui: {
+              navy: '#002B5C',
+              ink: '#112F4E',
+              dark: '#001B3A',
+              royal: '#004B96',
+              blue: '#0072CE',
+              cyan: '#00AEEF',
+              teal: '#236B62',
+              gold: '#B37D2C',
+              light: '#F0F7FF',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes pulse-border {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45); }
+      50% { box-shadow: 0 0 0 10px rgba(245, 158, 11, 0); }
+    }
+    .called-pulse {
+      animation: pulse-border 2s infinite;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #qr-print-area, #qr-print-area * {
+        visibility: visible;
+      }
+      #qr-print-area {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100%;
+        padding: 2rem;
+        background: white;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-sky-100 selection:text-[#002B5C]">
+
+  <!-- Top Navigation Header -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b-2 border-[#002B5C]/15 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between py-3 gap-3">
+        <!-- Official EUI Brand Logo -->
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3 cursor-pointer" onclick="switchMode('student')">
+            <div id="header-eui-logo" class="shrink-0"></div>
+            <div class="hidden sm:block border-l border-slate-200 pl-3">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-sm tracking-tight text-[#112F4E]">Office Hours Portal</span>
+                <span id="sync-badge" class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> Connecting...
+                </span>
+              </div>
+              <p class="text-[11px] font-medium text-slate-500">QR Digital Code &amp; Live Waiting List</p>
+            </div>
+          </div>
+
+          <!-- Audio Toggle on Mobile -->
+          <div class="flex items-center gap-1.5 md:hidden">
+            <button id="sound-toggle-btn" onclick="toggleSound()" class="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50" title="Toggle Chime Notifications">
+              <i data-lucide="volume-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Mode Switcher Pills -->
+        <nav class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200/80 overflow-x-auto">
+          <button id="nav-student" onclick="switchMode('student')" class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-all whitespace-nowrap bg-[#002B5C] text-white shadow-sm">
+            <i data-lucide="qr-code" class="w-4 h-4"></i>
+            <span>Student QR Code</span>
+          </button>
+          <button id="nav-doctor" onclick="switchMode('doctor')" class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-all whitespace-nowrap text-slate-600 hover:text-[#002B5C]">
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
+            <span>Doctor Portal</span>
+          </button>
+          <button id="nav-hallway" onclick="switchMode('hallway')" class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-all whitespace-nowrap text-slate-600 hover:text-[#002B5C]">
+            <i data-lucide="monitor" class="w-4 h-4"></i>
+            <span>Hallway Live Board</span>
+          </button>
+        </nav>
+
+        <!-- Desktop Utility Controls -->
+        <div class="hidden md:flex items-center gap-2">
+          <button id="sound-toggle-desktop" onclick="toggleSound()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition">
+            <i data-lucide="volume-2" class="w-4 h-4 text-[#0072CE]"></i>
+            <span id="sound-label">Chime On</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification Banner -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <!-- Loading State -->
+    <div id="loading-view" class="flex flex-col items-center justify-center py-24 text-center">
+      <div class="w-12 h-12 border-4 border-sky-200 border-t-[#002B5C] rounded-full animate-spin mb-4"></div>
+      <h2 class="text-lg font-semibold text-slate-800">Syncing EUI Office Hours...</h2>
+      <p class="text-sm text-slate-500 mt-1">Establishing live connection with faculty queues</p>
+    </div>
+
+    <!-- VIEW 1: STUDENT QR CODE & DIGITAL QUEUE PORTAL -->
+    <section id="view-student" class="hidden space-y-6"></section>
+
+    <!-- VIEW 2: SECURED DOCTOR PORTAL -->
+    <section id="view-doctor" class="hidden space-y-6"></section>
+
+    <!-- VIEW 3: HALLWAY LIVE BOARD -->
+    <section id="view-hallway" class="hidden space-y-6"></section>
+  </main>
+
+  <!-- Modal Overlay for QR Scanner, QR Door Poster & Passcode Change -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeModalOnBackdrop(event)">
+    <div id="modal-content" class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden transform transition-all">
+      <!-- Injected dynamically -->
+    </div>
+  </div>
+
+  <!-- Firebase SDKs & Application Logic -->
+  <script type="module">
+    // ================================================================
+    //  STEP 1 OF SETUP: PASTE YOUR FIREBASE CONFIG HERE
+    //  Firebase console > Project settings > Your apps > Web app > Config.
+    //  Replace the whole null below with the object Firebase gives you, e.g.
+    //  const FIREBASE_CONFIG = { apiKey: "...", authDomain: "...", projectId: "...",
+    //                            storageBucket: "...", messagingSenderId: "...", appId: "..." };
+    //  Leave it as null and the page runs on this device only.
+    // ================================================================
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBPvv8Z3S1V_OniQCWOSTRNXlfYAlxhlIE",
+      authDomain: "eui-office-hours.firebaseapp.com",
+      projectId: "eui-office-hours",
+      storageBucket: "eui-office-hours.firebasestorage.app",
+      messagingSenderId: "981579840780",
+      appId: "1:981579840780:web:1342dc808ab8b432271d29",
+      measurementId: "G-V433L3P9J9"
+    };
+    const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/11.6.1/';
+
+    // ================================================================
+    //  OR, INSTEAD OF FIREBASE: PASTE YOUR SUPABASE DETAILS HERE
+    //  Supabase dashboard > Project Settings > API (or the Connect button):
+    //  copy the Project URL and the anon / publishable key, e.g.
+    //  const SUPABASE_CONFIG = { url: "https://abcd1234.supabase.co", anonKey: "eyJ..." };
+    //  Fill in only one of the two. Leave both null and the page runs on this device only.
+    // ================================================================
+    const SUPABASE_CONFIG = null;
+    const SUPABASE_SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+    const SUPABASE_TABLE = 'queue_docs';
+
+    // The address students reach from a door QR code: this page's own address when it is hosted with Firebase.
+    const PUBLIC_PORTAL_URL = (FIREBASE_CONFIG || SUPABASE_CONFIG)
+      ? (location.origin + location.pathname)
+      : 'https://claude.ai/artifact/Ptn7X82Myyjreqs3KeXzdk';
+
+    // Supabase, wrapped in the same small database API: one table holds every document by its path.
+    async function connectSupabase(config) {
+      const { createClient } = await import(SUPABASE_SDK);
+      const sb = createClient(config.url, config.anonKey);
+      const T = SUPABASE_TABLE;
+      const clean = o => JSON.parse(JSON.stringify(o));
+      const stamp = () => new Date().toISOString();
+      const fetchCollection = async coll => {
+        const { data, error } = await sb.from(T).select('path,data').eq('coll', coll);
+        if (error) throw error;
+        return data || [];
+      };
+      const toSnapshot = (coll, rows) => ({
+        docs: rows.map(r => ({ id: r.path.slice(coll.length + 1), exists: true, data: () => r.data })),
+        metadata: { fromCache: false }
+      });
+      const newId = () => (Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+      // Check the table answers before the page says it is live.
+      { const { error } = await sb.from(T).select('path').limit(1); if (error) throw error; }
+      return {
+        collection: coll => ({
+          onSnapshot: (next, onError) => {
+            let timer = null;
+            const refresh = async () => {
+              try { next(toSnapshot(coll, await fetchCollection(coll))); }
+              catch (err) { if (onError) onError(err); }
+            };
+            refresh();
+            const channel = sb.channel('queue-' + coll + '-' + newId())
+              .on('postgres_changes', { event: '*', schema: 'public', table: T, filter: 'coll=eq.' + coll },
+                () => { clearTimeout(timer); timer = setTimeout(refresh, 150); })
+              .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
+            const safety = setInterval(refresh, 15000); // catches anything a dropped connection missed
+            return () => { clearInterval(safety); sb.removeChannel(channel); };
+          },
+          add: async data => {
+            const id = newId();
+            const { error } = await sb.from(T).insert({ path: coll + '/' + id, coll, data: clean(data), updated_at: stamp() });
+            if (error) throw error;
+            return { id };
+          }
+        }),
+        doc: path => {
+          const coll = path.split('/')[0];
+          return {
+            set: async data => {
+              const { error } = await sb.from(T).upsert({ path, coll, data: clean(data), updated_at: stamp() });
+              if (error) throw error;
+            },
+            update: async fields => {
+              const { data: row, error: readError } = await sb.from(T).select('data').eq('path', path).maybeSingle();
+              if (readError) throw readError;
+              if (!row) throw Object.assign(new Error('Document not found'), { code: 'not-found' });
+              const { error } = await sb.from(T).update({ data: { ...row.data, ...clean(fields) }, updated_at: stamp() }).eq('path', path);
+              if (error) throw error;
+            },
+            delete: async () => {
+              const { error } = await sb.from(T).delete().eq('path', path);
+              if (error) throw error;
+            }
+          };
+        }
+      };
+    }
+
+    // Firebase, wrapped so the rest of the page uses one small database API.
+    async function connectFirebase(config) {
+      const { initializeApp } = await import(FIREBASE_SDK + 'firebase-app.js');
+      const { getAuth, signInAnonymously } = await import(FIREBASE_SDK + 'firebase-auth.js');
+      const fs = await import(FIREBASE_SDK + 'firebase-firestore.js');
+      const app = initializeApp(config);
+      await signInAnonymously(getAuth(app));
+      const store = fs.getFirestore(app);
+      const clean = o => JSON.parse(JSON.stringify(o)); // Firestore refuses undefined values
+      const wrap = s => ({
+        docs: s.docs.map(d => ({ id: d.id, exists: true, data: () => d.data() })),
+        metadata: { fromCache: s.metadata.fromCache }
+      });
+      return {
+        collection: path => ({
+          onSnapshot: (next, onError) => fs.onSnapshot(fs.collection(store, path), { includeMetadataChanges: true }, s => next(wrap(s)), onError),
+          add: data => fs.addDoc(fs.collection(store, path), clean(data))
+        }),
+        doc: path => ({
+          set: data => fs.setDoc(fs.doc(store, path), clean(data)),
+          update: data => fs.updateDoc(fs.doc(store, path), clean(data)),
+          delete: () => fs.deleteDoc(fs.doc(store, path))
+        })
+      };
+    }
+
+    // --- 1. ENVIRONMENT: shared live database (falls back to this device only) ---
+    let auth = null;          // Microsoft sign-in needs a deployed domain; not available in this preview
+    let db = null;            // the page's shared database, when this viewer can reach it
+    let useLocalFallback = true;
+    let ticketsConfirmed = false;
+    let activeCameraStream = null;
+    let qrScanInterval = null;
+    const autoSkippedTicketIds = new Set();
+    const LIVE_DOCTOR_FIELDS = ['status', 'statusNote', 'skipDurationMinutes', 'autoSkipEnabled', 'nextTicketNumber', 'pinHash'];
+
+    // --- 2. CRYPTOGRAPHIC HASHING FOR FALLBACK PASSCODES ---
+    function sha256Hex(ascii) {
+      function rightRotate(value, amount) {
+        return (value >>> amount) | (value << (32 - amount));
+      }
+      const mathPow = Math.pow;
+      const maxWord = mathPow(2, 32);
+      let result = '';
+      const words = [];
+      const asciiBitLength = ascii.length * 8;
+      const hash = [];
+      const k = [];
+      let primeCounter = 0;
+      const isComposite = {};
+
+      for (let candidate = 2; primeCounter < 64; candidate++) {
+        if (!isComposite[candidate]) {
+          for (let i = 0; i < 313; i += candidate) {
+            isComposite[i] = candidate;
+          }
+          hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
+          k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+        }
+      }
+
+      ascii += '\x80';
+      while ((ascii.length % 64) - 56) ascii += '\x00';
+      for (let i = 0; i < ascii.length; i++) {
+        const j = ascii.charCodeAt(i);
+        words[i >> 2] |= j << (((3 - i) % 4) * 8);
+      }
+      words[words.length] = (asciiBitLength / maxWord) | 0;
+      words[words.length] = asciiBitLength;
+
+      for (let j = 0; j < words.length; ) {
+        const w = words.slice(j, (j += 16));
+        const oldHash = hash.slice(0);
+        for (let i = 0; i < 64; i++) {
+          const w15 = w[i - 15];
+          const w2 = w[i - 2];
+          const a = hash[0];
+          const e = hash[4];
+          const temp1 =
+            hash[7] +
+            (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
+            ((e & hash[5]) ^ (~e & hash[6])) +
+            k[i] +
+            (w[i] =
+              i < 16
+                ? w[i]
+                : (w[i - 16] +
+                    (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
+                    w[i - 7] +
+                    (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
+                  0);
+          const temp2 =
+            (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
+            ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+
+          hash.unshift((temp1 + temp2) | 0);
+          hash[4] = (hash[4] + temp1) | 0;
+          hash.pop();
+        }
+        for (let i = 0; i < 8; i++) {
+          hash[i] = (hash[i] + oldHash[i]) | 0;
+        }
+      }
+
+      for (let i = 0; i < 8; i++) {
+        for (let j = 3; j + 1; j--) {
+          const b = (hash[i] >> (j * 8)) & 255;
+          result += (b < 16 ? 0 : '') + b.toString(16);
+        }
+      }
+      return result;
+    }
+
+    function hashPasscode(doctorId, rawPasscode) {
+      return sha256Hex(`eui-faculty-salt::${doctorId}::${String(rawPasscode).trim()}`);
+    }
+
+    // --- 3. EUI FACULTY ROSTER (MANAGED BY IT DIRECTLY IN SOURCE CODE) ---
+    // To add, edit, or remove doctors, update the DEFAULT_DOCTORS array below.
+    // Changes made here automatically sync with the portal when loaded.
+    const DEFAULT_DOCTORS = [
+      {
+        id: 'dr-ahmed-hassan',
+        name: 'Dr. Ahmed Hassan',
+        email: 'ahmed.hassan@eui.edu.eg',
+        department: 'Faculty of Computer Science',
+        office: 'Building A • Room 304',
+        prefix: 'CS',
+        pinHash: hashPasscode('dr-ahmed-hassan', '8421'),
+        status: 'FREE', // FREE | BUSY | NOT_FREE
+        statusNote: 'Office hours open — scan QR to receive your digital code.',
+        skipDurationMinutes: 10,
+        autoSkipEnabled: false,
+        nextTicketNumber: 101
+      },
+      {
+        id: 'dr-sara-mahmoud',
+        name: 'Dr. Sara Mahmoud',
+        email: 'sara.mahmoud@eui.edu.eg',
+        department: 'Faculty of Engineering',
+        office: 'Building B • Room 212',
+        prefix: 'ENG',
+        pinHash: hashPasscode('dr-sara-mahmoud', '5934'),
+        status: 'FREE',
+        statusNote: 'Available for circuit lab & graduation project advising.',
+        skipDurationMinutes: 10,
+        autoSkipEnabled: false,
+        nextTicketNumber: 101
+      },
+      {
+        id: 'dr-omar-khaled',
+        name: 'Dr. Omar Khaled',
+        email: 'omar.khaled@eui.edu.eg',
+        department: 'Faculty of Business Informatics',
+        office: 'Building C • Room 108',
+        prefix: 'BUS',
+        pinHash: hashPasscode('dr-omar-khaled', '7162'),
+        status: 'NOT_FREE',
+        statusNote: 'In faculty committee meeting until 2:00 PM.',
+        skipDurationMinutes: 10,
+        autoSkipEnabled: false,
+        nextTicketNumber: 101
+      },
+      {
+        id: 'dr-nadia-youssef',
+        name: 'Dr. Nadia Youssef',
+        email: 'nadia.youssef@eui.edu.eg',
+        department: 'Faculty of Digital Arts & Design',
+        office: 'Studio Wing • Room 405',
+        prefix: 'ART',
+        pinHash: hashPasscode('dr-nadia-youssef', '3095'),
+        status: 'FREE',
+        statusNote: 'Portfolio reviews & UI/UX critique session open.',
+        skipDurationMinutes: 10,
+        autoSkipEnabled: false,
+        nextTicketNumber: 101
+      }
+    ];
+
+    const EUI_FACULTIES = [
+      { id: 'ALL', label: 'All Faculties', shortLabel: 'All Faculties' },
+      { id: 'Faculty of Computer Science', label: 'Faculty of Computer Science', shortLabel: 'Computer Science' },
+      { id: 'Faculty of Engineering', label: 'Faculty of Engineering', shortLabel: 'Engineering' },
+      { id: 'Faculty of Business Informatics', label: 'Faculty of Business Informatics', shortLabel: 'Business Informatics' },
+      { id: 'Faculty of Digital Arts & Design', label: 'Faculty of Digital Arts & Design', shortLabel: 'Digital Arts & Design' }
+    ];
+
+    // --- 4. APPLICATION STATE ---
+    const state = {
+      mode: 'student', // 'student' | 'doctor' | 'hallway'
+      doctors: [],
+      tickets: [],
+      selectedFacultyFilter: 'ALL',
+      selectedDoctorIdForStudent: null,
+      activeStudentTicketId: localStorage.getItem('eui_active_ticket_id') || null,
+      loggedInDoctorId: null,
+      authProvider: null, // 'microsoft' | 'email'
+      oauthProfile: null, // { email, displayName }
+      failedLoginAttempts: {},
+      lastAlertedCallId: null,
+      soundEnabled: true,
+      now: Date.now()
+    };
+
+    // --- 5. OFFICIAL EUI LOGO RENDERER ---
+    function getEuiLogoHtml(size = 'md') {
+      const iconBox = size === 'sm' ? 'w-8 h-8' : size === 'lg' ? 'w-14 h-14' : 'w-10 h-10';
+      const arSize = size === 'sm' ? 'text-[10px]' : size === 'lg' ? 'text-base' : 'text-[13px]';
+      const enSize = size === 'sm' ? 'text-[8px]' : size === 'lg' ? 'text-[13px]' : 'text-[10px]';
+
+      return `
+        <div class="inline-flex items-center gap-2.5 select-none">
+          <svg viewBox="0 0 100 100" class="${iconBox} shrink-0 drop-shadow-xs" xmlns="http://www.w3.org/2000/svg" aria-label="Egypt University of Informatics Emblem">
+            <rect x="42.5" y="10.5" width="15" height="15" rx="1.5" transform="rotate(45 50 18)" fill="#B37D2C"/>
+            <path d="M56 26 L66 16 L84 34 L74 44 Z" fill="#B37D2C"/>
+            <path d="M44 26 L34 16 L15 35 C9 41 9 50 15 56 L19 60 C17 54 18 48 23 43 L44 26 Z" fill="#236B62"/>
+            <path d="M56 32 L66 42 L38 70 L50 82 L84 48 C89 53 89 61 84 66 L50 100 L19 69 C15 65 15 58 19 54 L27 62 L56 32 Z" fill="#004B96"/>
+          </svg>
+          <div class="flex flex-col leading-none text-left">
+            <span dir="rtl" class="font-arabic font-extrabold ${arSize} text-[#112F4E] tracking-normal mb-0.5">جامعة مصر للمعلوماتية</span>
+            <span class="font-extrabold ${enSize} text-[#112F4E] tracking-[0.06em] uppercase">EGYPT UNIVERSITY</span>
+            <span class="font-extrabold ${enSize} text-[#112F4E] tracking-[0.06em] uppercase mt-0.5">OF INFORMATICS</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAllBrandingLogos() {
+      const headerLogo = document.getElementById('header-eui-logo');
+      if (headerLogo) headerLogo.innerHTML = getEuiLogoHtml('md');
+    }
+
+    // --- 6. SOUND NOTIFICATION (TONE.JS) ---
+    function playChime() {
+      if (!state.soundEnabled || typeof Tone === 'undefined') return;
+      try {
+        if (Tone.context.state !== 'running') {
+          Tone.start();
+        }
+        const synth = new Tone.PolySynth(Tone.Synth).toDestination();
+        synth.volume.value = -8;
+        const now = Tone.now();
+        synth.triggerAttackRelease('E5', '8n', now);
+        synth.triggerAttackRelease('G#5', '8n', now + 0.14);
+        synth.triggerAttackRelease('B5', '4n', now + 0.28);
+      } catch (err) {
+        console.warn('Audio notification skipped:', err);
+      }
+    }
+
+    window.toggleSound = function () {
+      state.soundEnabled = !state.soundEnabled;
+      const label = document.getElementById('sound-label');
+      if (label) label.textContent = state.soundEnabled ? 'Chime On' : 'Chime Off';
+      showToast(
+        state.soundEnabled ? 'Notifications Enabled' : 'Notifications Muted',
+        state.soundEnabled ? 'You will hear a chime when your digital code is called.' : 'Sound alerts are muted.',
+        'info'
+      );
+    };
+
+    // --- 7. TOAST NOTIFICATIONS ---
+    function showToast(title, message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const styles = {
+        info: 'bg-white border-sky-200 text-slate-800',
+        success: 'bg-emerald-50 border-emerald-300 text-emerald-950',
+        warning: 'bg-amber-50 border-amber-300 text-amber-950',
+        danger: 'bg-rose-50 border-rose-300 text-rose-950'
+      };
+      const icons = {
+        info: 'info',
+        success: 'check-circle-2',
+        warning: 'bell-ring',
+        danger: 'alert-triangle'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto flex items-start gap-3 p-3.5 rounded-2xl border shadow-lg transition-all transform translate-y-2 opacity-0 ${styles[type] || styles.info}`;
+      toast.innerHTML = `
+        <i data-lucide="${icons[type] || 'info'}" class="w-5 h-5 shrink-0 mt-0.5"></i>
+        <div class="flex-1 min-w-0">
+          <p class="text-xs font-bold">${escapeHtml(title)}</p>
+          <p class="text-xs opacity-90 mt-0.5 leading-relaxed">${escapeHtml(message)}</p>
+        </div>
+        <button onclick="this.parentElement.remove()" class="opacity-60 hover:opacity-100 p-0.5">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      `;
+      container.appendChild(toast);
+      if (window.lucide) window.lucide.createIcons();
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 4800);
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    // --- 8. SHARED DATABASE / LOCAL DATA HELPERS ---
+    function writeFailed(err) {
+      console.warn('Write failed:', err);
+      if (err && (err.code === 'invalid_argument' || err.code === 'permission-denied' || err.code === '42501')) {
+        showToast('View-only access', (FIREBASE_CONFIG || SUPABASE_CONFIG) ? 'The live queue refused this change. Check the database rules (Firestore rules or the Supabase SQL setup).' : 'You can watch the queues, but joining or changing them needs you to be signed in to Claude with edit access to this page.', 'danger');
+      } else {
+        showToast('Could not save', 'The connection dropped. Please try again in a moment.', 'danger');
+      }
+    }
+
+    async function updateDoctorFields(doctorId, fields) {
+      const idx = state.doctors.findIndex(d => d.id === doctorId);
+      if (idx < 0) return false;
+      if (useLocalFallback || !db) {
+        state.doctors[idx] = { ...state.doctors[idx], ...fields };
+        renderCurrentView();
+        return true;
+      }
+      const cur = { ...state.doctors[idx], ...fields };
+      const live = {};
+      LIVE_DOCTOR_FIELDS.forEach(f => { if (cur[f] !== undefined) live[f] = cur[f]; });
+      state.doctors[idx] = cur;  // show the change at once; the snapshot confirms it
+      renderCurrentView();
+      try { await db.doc('doctors/' + doctorId).set(live); return true; }
+      catch (e) { writeFailed(e); return false; }
+    }
+
+    async function createTicketDoc(ticketData) {
+      if (useLocalFallback || !db) {
+        const id = 'tkt-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+        state.tickets.push({ id, ...ticketData });
+        renderCurrentView();
+        return id;
+      }
+      try { const ref = await db.collection('tickets').add(ticketData); return ref.id; }
+      catch (e) { writeFailed(e); return null; }
+    }
+
+    async function updateTicketFields(ticketId, fields) {
+      if (useLocalFallback || !db) {
+        const idx = state.tickets.findIndex(t => t.id === ticketId);
+        if (idx >= 0) state.tickets[idx] = { ...state.tickets[idx], ...fields };
+        renderCurrentView();
+        return true;
+      }
+      try { await db.doc('tickets/' + ticketId).update(fields); return true; }
+      catch (e) { writeFailed(e); return false; }
+    }
+
+    // --- 9. QUEUE SELECTOR HELPERS ---
+    function getDoctorTickets(doctorId) {
+      return state.tickets
+        .filter(t => t.doctorId === doctorId)
+        .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    }
+
+    function getWaitingTickets(doctorId) {
+      return getDoctorTickets(doctorId).filter(t => t.status === 'WAITING');
+    }
+
+    function getCalledTicket(doctorId) {
+      return getDoctorTickets(doctorId).find(t => t.status === 'CALLED') || null;
+    }
+
+    function getInOfficeTicket(doctorId) {
+      return getDoctorTickets(doctorId).find(t => t.status === 'IN_OFFICE') || null;
+    }
+
+    function getCompletedTickets(doctorId) {
+      return getDoctorTickets(doctorId)
+        .filter(t => t.status === 'COMPLETED' || t.status === 'NO_SHOW')
+        .sort((a, b) => (b.completedAt || b.createdAt || 0) - (a.completedAt || a.createdAt || 0));
+    }
+
+    // --- 10. INITIALIZATION: connect to the shared live database ---
+    function mergeDoctors(liveMap) {
+      return DEFAULT_DOCTORS.map(d => ({ ...d, ...(liveMap[d.id] || {}) }));
+    }
+
+    function alertMyTicket() {
+      if (!state.activeStudentTicketId) return;
+      const myTicket = state.tickets.find(t => t.id === state.activeStudentTicketId);
+      if (myTicket && myTicket.status === 'CALLED') {
+        const callInstanceKey = `${myTicket.id}_${myTicket.calledAt}`;
+        if (state.lastAlertedCallId !== callInstanceKey) {
+          state.lastAlertedCallId = callInstanceKey;
+          playChime();
+          showToast(`Your Digital Code ${myTicket.code} is Called!`, 'Please head to the office now before the countdown expires.', 'warning');
+        }
+      }
+    }
+
+    async function initApp() {
+      renderAllBrandingLogos();
+
+      const params = new URLSearchParams(window.location.search);
+      const qrDoctorId = params.get('doctor') || (location.hash.startsWith('#doctor-') ? location.hash.slice(8) : null);
+      if (qrDoctorId) {
+        state.selectedDoctorIdForStudent = qrDoctorId;
+        state.mode = 'student';
+      }
+
+      // Show the portal straight away; it switches to the shared live queues once connected.
+      enableOfflineMode('Connecting...');
+
+      let api = null;
+      if (FIREBASE_CONFIG) {
+        try { api = await connectFirebase(FIREBASE_CONFIG); }
+        catch (err) {
+          console.error('Firebase connection failed:', err);
+          showToast('Live queue unavailable', 'Could not connect to Firebase. Check the config and that Anonymous sign-in is enabled.', 'danger');
+          api = null;
+        }
+      } else if (SUPABASE_CONFIG) {
+        try { api = await connectSupabase(SUPABASE_CONFIG); }
+        catch (err) {
+          console.error('Supabase connection failed:', err);
+          showToast('Live queue unavailable', 'Could not connect to Supabase. Check the URL, the key, and that the SQL setup ran.', 'danger');
+          api = null;
+        }
+      } else {
+        try { api = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (_) { api = null; }
+      }
+      if (!api) { updateSyncBadge(false, 'This Device Only'); return; }
+      db = api;
+
+      let gotDoctors = false, gotTickets = false;
+      const slow = setTimeout(() => {
+        if (!gotDoctors || !gotTickets) showToast('Still Connecting', 'The live queues can\u2019t be reached yet. What you see may be out of date.', 'warning');
+      }, 10000);
+
+      db.collection('doctors').onSnapshot(snapshot => {
+        const map = {};
+        snapshot.docs.forEach(d => { if (d.exists) map[d.id] = { ...d.data() }; });
+        useLocalFallback = false;
+        state.doctors = mergeDoctors(map);
+        if (!snapshot.metadata.fromCache) { gotDoctors = true; updateSyncBadge(true); if (gotTickets) clearTimeout(slow); }
+        renderCurrentView();
+      }, err => { console.error('Doctors listener error:', err); clearTimeout(slow); updateSyncBadge(false, 'Offline'); });
+
+      db.collection('tickets').onSnapshot(snapshot => {
+        useLocalFallback = false;
+        state.tickets = snapshot.docs.filter(d => d.exists).map(d => ({ id: d.id, ...d.data() }));
+        if (!snapshot.metadata.fromCache) { gotTickets = true; ticketsConfirmed = true; if (gotDoctors) clearTimeout(slow); }
+        alertMyTicket();
+        renderCurrentView();
+      }, err => { console.error('Tickets listener error:', err); clearTimeout(slow); updateSyncBadge(false, 'Offline'); });
+    }
+
+    // 1-second timer loop for live arrival countdowns, in-office duration, and optional auto-skip
+    setInterval(() => {
+      state.now = Date.now();
+      updateLiveTimersInDOM();
+      checkAutoSkipTimers();
+    }, 1000);
+
+    function enableOfflineMode(label) {
+      useLocalFallback = true;
+      state.doctors = JSON.parse(JSON.stringify(DEFAULT_DOCTORS));
+      updateSyncBadge(false, label);
+      document.getElementById('loading-view')?.classList.add('hidden');
+      renderCurrentView();
+    }
+
+    function updateSyncBadge(isLive, customLabel = '') {
+      const badge = document.getElementById('sync-badge');
+      if (!badge) return;
+      if (isLive) {
+        badge.className = 'inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Live Sync`;
+      } else {
+        badge.className = 'inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-50 text-[#004B96] border border-sky-200';
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-[#0072CE]"></span> ${escapeHtml(customLabel || 'Demo Mode')}`;
+      }
+    }
+
+    // --- 11. TIMER HELPERS & AUTO-SKIP ---
+    function formatRemainingCountdown(deadlineMs) {
+      if (!deadlineMs) return '05:00';
+      const diffMs = deadlineMs - state.now;
+      if (diffMs <= 0) return '00:00';
+      const totalSec = Math.ceil(diffMs / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+
+    function formatElapsedDuration(startMs) {
+      if (!startMs) return '00:00';
+      const diffMs = Math.max(0, state.now - startMs);
+      const totalSec = Math.floor(diffMs / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+
+    function updateLiveTimersInDOM() {
+      document.querySelectorAll('[data-deadline]').forEach(el => {
+        const deadline = Number(el.getAttribute('data-deadline'));
+        if (!deadline) return;
+        const expired = deadline <= state.now;
+        el.textContent = expired ? 'TIME EXPIRED' : formatRemainingCountdown(deadline);
+        if (expired) {
+          el.classList.add('text-rose-600');
+        }
+      });
+
+      document.querySelectorAll('[data-elapsed-start]').forEach(el => {
+        const start = Number(el.getAttribute('data-elapsed-start'));
+        if (!start) return;
+        el.textContent = formatElapsedDuration(start);
+      });
+    }
+
+    async function checkAutoSkipTimers() {
+      for (const doctor of state.doctors) {
+        if (!doctor.autoSkipEnabled) continue;
+        if (doctor.id !== state.loggedInDoctorId) continue; // only the doctor's own page acts, so devices never double-write
+        const called = getCalledTicket(doctor.id);
+        if (!called || !called.deadlineAt) continue;
+        if (called.deadlineAt <= state.now && !autoSkippedTicketIds.has(called.id)) {
+          autoSkippedTicketIds.add(called.id);
+          await updateTicketFields(called.id, {
+            status: 'NO_SHOW',
+            completedAt: Date.now()
+          });
+          showToast(
+            `Auto-Skipped ${called.code}`,
+            `Timer reached 00:00 for ${called.studentName}.`,
+            'warning'
+          );
+        }
+      }
+    }
+
+    // --- 12. NAVIGATION & VIEW RENDERER ---
+    window.switchMode = function (newMode) {
+      state.mode = newMode;
+      ['student', 'doctor', 'hallway'].forEach(m => {
+        const btn = document.getElementById(`nav-${m}`);
+        if (!btn) return;
+        if (m === newMode) {
+          btn.className = 'flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-all whitespace-nowrap bg-[#002B5C] text-white shadow-sm';
+        } else {
+          btn.className = 'flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-all whitespace-nowrap text-slate-600 hover:text-[#002B5C]';
+        }
+      });
+      renderCurrentView();
+    };
+
+    function renderCurrentView() {
+      const loadingEl = document.getElementById('loading-view');
+      if (loadingEl && !loadingEl.classList.contains('hidden')) return;
+
+      const studentEl = document.getElementById('view-student');
+      const doctorEl = document.getElementById('view-doctor');
+      const hallwayEl = document.getElementById('view-hallway');
+
+      studentEl.classList.toggle('hidden', state.mode !== 'student');
+      doctorEl.classList.toggle('hidden', state.mode !== 'doctor');
+      hallwayEl.classList.toggle('hidden', state.mode !== 'hallway');
+
+      const drafts = {};
+      document.querySelectorAll('input[id], textarea[id]').forEach(e => { if (e.type !== 'password' && e.value) drafts[e.id] = e.value; });
+      const focused = document.activeElement && document.activeElement.id ? document.activeElement.id : null;
+
+      if (state.mode === 'student') {
+        renderStudentView(studentEl);
+      } else if (state.mode === 'doctor') {
+        renderDoctorView(doctorEl);
+      } else if (state.mode === 'hallway') {
+        renderHallwayView(hallwayEl);
+      }
+
+      Object.entries(drafts).forEach(([id, v]) => { const e = document.getElementById(id); if (e && !e.value) e.value = v; });
+      if (focused) { const e = document.getElementById(focused); if (e && e !== document.activeElement) { e.focus(); try { e.setSelectionRange(e.value.length, e.value.length); } catch (_) {} } }
+
+      if (window.lucide) {
+        window.lucide.createIcons();
+      }
+    }
+
+    // --- 13. FACULTY FILTER SLIDER ---
+    function getAvailableFaculties() {
+      const baseIds = new Set(EUI_FACULTIES.map(f => f.id));
+      const extras = [];
+      state.doctors.forEach(d => {
+        if (d.department && !baseIds.has(d.department)) {
+          baseIds.add(d.department);
+          extras.push({ id: d.department, label: d.department, shortLabel: d.department });
+        }
+      });
+      return [...EUI_FACULTIES, ...extras];
+    }
+
+    function getFilteredDoctors() {
+      if (!state.selectedFacultyFilter || state.selectedFacultyFilter === 'ALL') {
+        return state.doctors;
+      }
+      return state.doctors.filter(d => d.department === state.selectedFacultyFilter);
+    }
+
+    window.selectFacultyFilter = function (facultyId) {
+      state.selectedFacultyFilter = facultyId;
+      renderCurrentView();
+    };
+
+    window.slideFacultyBar = function (sliderId, direction) {
+      const el = document.getElementById(sliderId);
+      if (!el) return;
+      el.scrollBy({ left: direction * 240, behavior: 'smooth' });
+    };
+
+    function renderFacultySliderHtml(sliderId) {
+      const faculties = getAvailableFaculties();
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-2.5 shadow-xs">
+          <div class="flex items-center justify-between gap-2">
+            <button type="button" onclick="slideFacultyBar('${sliderId}', -1)" class="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 text-slate-500 hover:text-[#002B5C] hover:bg-slate-50 shrink-0 transition" title="Slide Left">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+            </button>
+
+            <div id="${sliderId}" class="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth py-0.5">
+              ${faculties.map(fac => {
+                const isActive = state.selectedFacultyFilter === fac.id;
+                const matchingDocs = fac.id === 'ALL'
+                  ? state.doctors
+                  : state.doctors.filter(d => d.department === fac.id);
+                const freeCount = matchingDocs.filter(d => d.status === 'FREE').length;
+
+                return `
+                  <button
+                    type="button"
+                    onclick="selectFacultyFilter('${escapeHtml(fac.id)}')"
+                    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shrink-0 border ${
+                      isActive
+                        ? 'bg-[#002B5C] text-white border-[#002B5C] shadow-sm'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-sky-300 hover:bg-sky-50/50'
+                    }"
+                  >
+                    <span>${escapeHtml(fac.shortLabel)}</span>
+                    <span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                      isActive
+                        ? 'bg-white/15 text-sky-200'
+                        : 'bg-white text-slate-500 border border-slate-200'
+                    }">${matchingDocs.length}</span>
+                    ${freeCount > 0 ? `
+                      <span class="inline-flex items-center gap-1 text-[10px] font-semibold ${isActive ? 'text-emerald-300' : 'text-emerald-600'}">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>${freeCount} Free
+                      </span>
+                    ` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <button type="button" onclick="slideFacultyBar('${sliderId}', 1)" class="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 text-slate-500 hover:text-[#002B5C] hover:bg-slate-50 shrink-0 transition" title="Slide Right">
+              <i data-lucide="chevron-right" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- 14. STATUS BADGE HELPER ---
+    function getDoctorStatusBadge(status) {
+      if (status === 'FREE') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Free / Open
+        </span>`;
+      }
+      if (status === 'BUSY') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span> Busy (In Session)
+        </span>`;
+      }
+      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
+        <span class="w-2 h-2 rounded-full bg-slate-400"></span> Not Free (Closed)
+      </span>`;
+    }
+
+    // =========================================================================
+    // VIEW 1: STUDENT QR CODE & DIGITAL QUEUE PORTAL
+    // =========================================================================
+    function renderStudentView(container) {
+      const activeTicket = state.activeStudentTicketId
+        ? state.tickets.find(t => t.id === state.activeStudentTicketId)
+        : null;
+
+      if (activeTicket && ['WAITING', 'CALLED', 'IN_OFFICE'].includes(activeTicket.status)) {
+        renderStudentActiveTicket(container, activeTicket);
+        return;
+      }
+
+      if (activeTicket && ['COMPLETED', 'NO_SHOW'].includes(activeTicket.status)) {
+        const docInfo = state.doctors.find(d => d.id === activeTicket.doctorId);
+        container.innerHTML = `
+          <div class="max-w-lg mx-auto bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 text-center space-y-5">
+            <div class="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center ${
+              activeTicket.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'
+            }">
+              <i data-lucide="${activeTicket.status === 'COMPLETED' ? 'check-circle-2' : 'clock-alert'}" class="w-9 h-9"></i>
+            </div>
+            <div>
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Digital Code ${escapeHtml(activeTicket.code)}</span>
+              <h2 class="text-2xl font-extrabold text-slate-900 mt-1">
+                ${activeTicket.status === 'COMPLETED' ? 'Office Hour Session Completed' : 'Digital Code Expired / Skipped'}
+              </h2>
+              <p class="text-sm text-slate-500 mt-2">
+                ${activeTicket.status === 'COMPLETED'
+                  ? `Your meeting with ${escapeHtml(docInfo?.name || 'the professor')} has been marked as finished.`
+                  : `Your arrival countdown expired before reaching ${escapeHtml(docInfo?.name || 'the office')}.`}
+              </p>
+            </div>
+            <button onclick="handleStudentResetTicket()" class="w-full py-3.5 px-5 rounded-xl bg-[#002B5C] hover:bg-[#001B3A] text-white font-semibold text-sm shadow-sm transition">
+              Scan Another Doctor QR Code
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      const selectedDoctor = state.selectedDoctorIdForStudent
+        ? state.doctors.find(d => d.id === state.selectedDoctorIdForStudent)
+        : null;
+
+      if (selectedDoctor) {
+        renderStudentCheckInAndQueue(container, selectedDoctor);
+        return;
+      }
+
+      const filteredDoctors = getFilteredDoctors();
+
+      container.innerHTML = `
+        <!-- EUI Student Hero Banner -->
+        <div class="bg-gradient-to-br from-[#002B5C] via-[#003E7E] to-[#0072CE] rounded-3xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+          <div class="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div class="max-w-2xl">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur text-xs font-semibold mb-3 border border-white/20">
+                <i data-lucide="qr-code" class="w-3.5 h-3.5 text-sky-300"></i>
+                <span>Egypt University of Informatics • QR Office Hours</span>
+              </div>
+              <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Get Your Digital Office Hours Code</h1>
+              <p class="text-sky-100 text-sm sm:text-base mt-2 leading-relaxed">
+                Scan the QR code outside your professor's office door or select a faculty member below to receive a live digital code and track the waiting list.
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-3 shrink-0">
+              <button onclick="openQrScannerModal()" class="inline-flex items-center gap-2.5 px-5 py-3.5 rounded-2xl bg-white text-[#002B5C] hover:bg-sky-50 font-bold text-sm shadow-md transition">
+                <i data-lucide="scan-line" class="w-5 h-5 text-[#0072CE]"></i>
+                <span>Scan Office QR Code</span>
+              </button>
+            </div>
+          </div>
+          <div class="absolute -right-12 -bottom-16 w-64 h-64 rounded-full bg-sky-400/15 blur-2xl pointer-events-none"></div>
+        </div>
+
+        <!-- Faculty Filter Slider -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-extrabold text-[#112F4E] uppercase tracking-wider">Filter by EUI Faculty</h2>
+            <span class="text-xs font-semibold text-slate-500">Showing ${filteredDoctors.length} of ${state.doctors.length} professors</span>
+          </div>
+          ${renderFacultySliderHtml('student-faculty-slider')}
+        </div>
+
+        <!-- Faculty Cards Grid -->
+        ${filteredDoctors.length === 0 ? `
+          <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
+            <p class="text-sm font-bold text-slate-700">No professors listed under this faculty right now.</p>
+            <button onclick="selectFacultyFilter('ALL')" class="px-4 py-2 rounded-xl bg-[#002B5C] text-white text-xs font-bold">
+              Show All Faculties
+            </button>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${filteredDoctors.map(doc => {
+              const waitingCount = getWaitingTickets(doc.id).length;
+              const calledTicket = getCalledTicket(doc.id);
+              const inOfficeTicket = getInOfficeTicket(doc.id);
+              const isOpen = doc.status !== 'NOT_FREE';
+
+              return `
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:shadow-md hover:border-sky-300 transition flex flex-col justify-between gap-4">
+                  <div class="space-y-3">
+                    <div class="flex items-start justify-between gap-3">
+                      <div>
+                        <span class="inline-block text-[11px] font-bold uppercase tracking-wider text-[#0072CE] bg-sky-50 px-2.5 py-0.5 rounded-md border border-sky-100">
+                          ${escapeHtml(doc.department)}
+                        </span>
+                        <h3 class="text-lg font-extrabold text-slate-900 mt-1.5">${escapeHtml(doc.name)}</h3>
+                        <p class="text-xs font-medium text-slate-500 flex items-center gap-1.5 mt-0.5">
+                          <i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-400"></i>
+                          ${escapeHtml(doc.office)}
+                        </p>
+                      </div>
+                      ${getDoctorStatusBadge(doc.status)}
+                    </div>
+
+                    ${doc.statusNote ? `
+                      <div class="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+                        "${escapeHtml(doc.statusNote)}"
+                      </div>
+                    ` : ''}
+
+                    <div class="grid grid-cols-3 gap-2 pt-1">
+                      <div class="bg-slate-50 rounded-xl p-2.5 text-center border border-slate-100">
+                        <span class="block text-[10px] font-bold uppercase text-slate-400">Waiting</span>
+                        <span class="text-base font-extrabold text-slate-800 tabular-nums">${waitingCount}</span>
+                      </div>
+                      <div class="bg-slate-50 rounded-xl p-2.5 text-center border border-slate-100">
+                        <span class="block text-[10px] font-bold uppercase text-slate-400">Called Now</span>
+                        <span class="text-sm font-mono font-bold text-amber-600">${calledTicket ? escapeHtml(calledTicket.code) : '—'}</span>
+                      </div>
+                      <div class="bg-slate-50 rounded-xl p-2.5 text-center border border-slate-100">
+                        <span class="block text-[10px] font-bold uppercase text-slate-400">In Office</span>
+                        <span class="text-sm font-mono font-bold text-[#0072CE]">${inOfficeTicket ? escapeHtml(inOfficeTicket.code) : '—'}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      onclick="selectDoctorForQrCheckIn('${doc.id}')"
+                      class="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 ${
+                        isOpen
+                          ? 'bg-[#002B5C] hover:bg-[#001B3A] text-white shadow-xs'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                      }"
+                    >
+                      <i data-lucide="ticket" class="w-4 h-4"></i>
+                      <span>${isOpen ? 'Scan QR / Get Digital Code' : 'View Waiting List (Closed)'}</span>
+                    </button>
+                    <button
+                      onclick="openDoctorQrModal('${doc.id}')"
+                      class="p-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-[#002B5C] transition"
+                      title="Show Office Door QR Code"
+                    >
+                      <i data-lucide="qr-code" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      `;
+    }
+
+    function renderStudentCheckInAndQueue(container, doctor) {
+      const waitingList = getWaitingTickets(doctor.id);
+      const calledTicket = getCalledTicket(doctor.id);
+      const inOfficeTicket = getInOfficeTicket(doctor.id);
+      const isClosed = doctor.status === 'NOT_FREE';
+
+      container.innerHTML = `
+        <div class="flex items-center justify-between">
+          <button onclick="clearSelectedDoctorForStudent()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-[#002B5C] bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-2xs transition">
+            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+            <span>All EUI Professors</span>
+          </button>
+          <button onclick="openDoctorQrModal('${doctor.id}')" class="inline-flex items-center gap-1.5 text-xs font-bold text-[#002B5C] bg-sky-50 hover:bg-sky-100 px-3.5 py-2 rounded-xl border border-sky-200 transition">
+            <i data-lucide="qr-code" class="w-4 h-4"></i>
+            <span>Office QR Code</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Left: Digital Code Check-In Form -->
+          <div class="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="bg-[#002B5C] p-6 text-white">
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-xs font-bold uppercase tracking-wider text-sky-300">${escapeHtml(doctor.department)}</span>
+                ${getDoctorStatusBadge(doctor.status)}
+              </div>
+              <h2 class="text-2xl font-extrabold mt-2">${escapeHtml(doctor.name)}</h2>
+              <p class="text-xs text-sky-100 mt-1 flex items-center gap-1.5">
+                <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+                ${escapeHtml(doctor.office)} • Arrival window: ${doctor.skipDurationMinutes || 5} mins
+              </p>
+            </div>
+
+            <div class="p-6 space-y-5">
+              ${doctor.statusNote ? `
+                <div class="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-100 text-xs text-[#112F4E]">
+                  <span class="font-bold">Doctor's Note:</span> ${escapeHtml(doctor.statusNote)}
+                </div>
+              ` : ''}
+
+              ${isClosed ? `
+                <div class="p-5 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2">
+                  <i data-lucide="door-closed" class="w-8 h-8 text-slate-400 mx-auto"></i>
+                  <h3 class="text-sm font-extrabold text-slate-800">Office Hours Are Currently Closed</h3>
+                  <p class="text-xs text-slate-500">
+                    ${escapeHtml(doctor.name)} is not accepting new digital codes right now. Please check back when the office status switches to Free.
+                  </p>
+                </div>
+              ` : `
+                <form onsubmit="handleStudentCheckIn(event, '${doctor.id}')" class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5">Full Name <span class="text-rose-500">*</span></label>
+                    <input
+                      id="student-name-input"
+                      type="text"
+                      required
+                      maxlength="60"
+                      placeholder="e.g., Youssef Tarek"
+                      class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0072CE]"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5">Purpose of the Meeting <span class="text-rose-500">*</span></label>
+                    <textarea
+                      id="student-purpose-input"
+                      rows="3"
+                      required
+                      maxlength="180"
+                      placeholder="e.g., Discussing graduation project proposal / Midterm exam review"
+                      class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0072CE]"
+                    ></textarea>
+                  </div>
+                  <button type="submit" class="w-full py-3.5 px-5 rounded-xl bg-[#002B5C] hover:bg-[#001B3A] text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2">
+                    <i data-lucide="ticket" class="w-4 h-4 text-sky-300"></i>
+                    <span>Get My Digital Code</span>
+                  </button>
+                </form>
+              `}
+            </div>
+          </div>
+
+          <!-- Right: Live Waiting List -->
+          <div class="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div>
+                <h3 class="text-base font-extrabold text-slate-900">Live Office Waiting List</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Real-time digital code queue for ${escapeHtml(doctor.name)}</p>
+              </div>
+              <span class="px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold tabular-nums">
+                ${waitingList.length} Waiting
+              </span>
+            </div>
+
+            <!-- Active Session / Called Banner -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="p-3.5 rounded-2xl border ${inOfficeTicket ? 'bg-sky-50 border-sky-200' : 'bg-slate-50 border-slate-200'}">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Currently In Office</span>
+                ${inOfficeTicket ? `
+                  <div class="mt-1 flex items-center justify-between">
+                    <span class="font-mono font-extrabold text-base text-[#002B5C]">${escapeHtml(inOfficeTicket.code)}</span>
+                    <span class="text-xs font-semibold text-slate-700 truncate max-w-[130px]">${escapeHtml(inOfficeTicket.studentName)}</span>
+                  </div>
+                ` : `<p class="text-xs font-semibold text-slate-500 mt-1">No student inside</p>`}
+              </div>
+
+              <div class="p-3.5 rounded-2xl border ${calledTicket ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'}">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Called to Arrive</span>
+                ${calledTicket ? `
+                  <div class="mt-1 flex items-center justify-between">
+                    <span class="font-mono font-extrabold text-base text-amber-700">${escapeHtml(calledTicket.code)}</span>
+                    <span data-deadline="${calledTicket.deadlineAt}" class="font-mono text-xs font-extrabold text-amber-800 tabular-nums">
+                      ${formatRemainingCountdown(calledTicket.deadlineAt)}
+                    </span>
+                  </div>
+                ` : `<p class="text-xs font-semibold text-slate-500 mt-1">None called right now</p>`}
+              </div>
+            </div>
+
+            <!-- Waiting Queue Items -->
+            ${waitingList.length === 0 ? `
+              <div class="py-10 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                <p class="text-sm font-bold text-slate-700">Waiting list is empty</p>
+                <p class="text-xs text-slate-500 mt-1">You will be #1 in line when you generate your code.</p>
+              </div>
+            ` : `
+              <div class="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                ${waitingList.map((item, idx) => `
+                  <div class="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <span class="w-7 h-7 rounded-lg bg-white border border-slate-200 text-xs font-extrabold text-slate-700 flex items-center justify-center shrink-0">
+                        #${idx + 1}
+                      </span>
+                      <span class="font-mono font-extrabold text-sm text-[#002B5C] bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-100 shrink-0">
+                        ${escapeHtml(item.code)}
+                      </span>
+                      <span class="text-xs font-semibold text-slate-700 truncate">${escapeHtml(item.studentName)}</span>
+                    </div>
+                    <span class="text-[11px] font-semibold text-slate-400 shrink-0">Waiting</span>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStudentActiveTicket(container, ticket) {
+      const doctor = state.doctors.find(d => d.id === ticket.doctorId);
+      const waitingList = getWaitingTickets(ticket.doctorId);
+      const positionIndex = waitingList.findIndex(t => t.id === ticket.id);
+      const aheadCount = positionIndex >= 0 ? positionIndex : 0;
+
+      const isCalled = ticket.status === 'CALLED';
+      const isInOffice = ticket.status === 'IN_OFFICE';
+
+      container.innerHTML = `
+        <div class="max-w-2xl mx-auto space-y-5">
+          <div class="bg-white rounded-3xl border-2 ${
+            isCalled ? 'border-amber-400 called-pulse' : isInOffice ? 'border-emerald-400' : 'border-slate-200'
+          } shadow-lg overflow-hidden">
+            <!-- Header -->
+            <div class="${
+              isCalled ? 'bg-amber-500 text-slate-950' : isInOffice ? 'bg-emerald-600 text-white' : 'bg-[#002B5C] text-white'
+            } p-6 flex items-center justify-between gap-4">
+              <div>
+                <span class="text-[11px] font-extrabold uppercase tracking-wider opacity-85">
+                  ${isCalled ? 'IT IS YOUR TURN — PROCEED TO OFFICE' : isInOffice ? 'SESSION IN PROGRESS' : 'OFFICIAL EUI DIGITAL CODE'}
+                </span>
+                <h2 class="text-xl sm:text-2xl font-extrabold mt-0.5">${escapeHtml(doctor?.name || 'EUI Faculty')}</h2>
+                <p class="text-xs opacity-90 mt-0.5">${escapeHtml(doctor?.office || '')}</p>
+              </div>
+              <div class="bg-white text-[#002B5C] px-4 py-2.5 rounded-2xl text-center shadow-sm shrink-0">
+                <span class="block text-[10px] font-bold uppercase text-slate-400">Your Code</span>
+                <span class="font-mono text-2xl font-extrabold tracking-tight">${escapeHtml(ticket.code)}</span>
+              </div>
+            </div>
+
+            <!-- Body -->
+            <div class="p-6 space-y-5">
+              <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 text-xs">
+                <div>
+                  <span class="text-slate-400 font-semibold">Student:</span>
+                  <span class="font-bold text-slate-800 ml-1">${escapeHtml(ticket.studentName)}</span>
+                </div>
+                <div>
+                  <span class="text-slate-400 font-semibold">Purpose:</span>
+                  <span class="font-semibold text-slate-700 ml-1">${escapeHtml(ticket.topic)}</span>
+                </div>
+              </div>
+
+              ${isCalled ? `
+                <!-- 5-Minute Arrival Countdown & Extensions -->
+                <div class="p-5 rounded-2xl bg-amber-50 border border-amber-200 text-center space-y-3">
+                  <p class="text-xs font-extrabold uppercase tracking-wider text-amber-800">Arrival Countdown Timer</p>
+                  <div data-deadline="${ticket.deadlineAt}" class="font-mono text-4xl sm:text-5xl font-extrabold text-amber-900 tabular-nums">
+                    ${formatRemainingCountdown(ticket.deadlineAt)}
+                  </div>
+                  <p class="text-xs text-amber-800">
+                    Please arrive at <strong>${escapeHtml(doctor?.office || 'the office')}</strong> before the timer reaches 00:00.
+                  </p>
+
+                  ${ticket.doctorExtendedCount > 0 ? `
+                    <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                      <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
+                      <span>Doctor granted +${ticket.doctorExtendedCount * 5} extra mins</span>
+                    </div>
+                  ` : ''}
+
+                  <div class="pt-2">
+                    ${ticket.studentExtended ? `
+                      <button disabled class="w-full py-3 px-4 rounded-xl bg-slate-200 text-slate-500 font-bold text-xs cursor-not-allowed flex items-center justify-center gap-2">
+                        <i data-lucide="lock" class="w-4 h-4"></i>
+                        <span>+5 Mins Self-Extension Used (Locked)</span>
+                      </button>
+                    ` : `
+                      <button onclick="handleStudentExtendFiveMinutes('${ticket.id}')" class="w-full py-3.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2">
+                        <i data-lucide="clock" class="w-4 h-4"></i>
+                        <span>Far From Office? Extend +5 Mins (Once Only)</span>
+                      </button>
+                    `}
+                  </div>
+                </div>
+              ` : isInOffice ? `
+                <div class="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
+                  <p class="text-xs font-extrabold uppercase tracking-wider text-emerald-700">Currently In Office Session</p>
+                  <div data-elapsed-start="${ticket.inOfficeAt}" class="font-mono text-3xl font-extrabold text-emerald-900 tabular-nums">
+                    ${formatElapsedDuration(ticket.inOfficeAt)}
+                  </div>
+                  <p class="text-xs text-emerald-700">The doctor will mark your session complete when you step out.</p>
+                </div>
+              ` : `
+                <!-- Waiting Position Status -->
+                <div class="grid grid-cols-2 gap-4">
+                  <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+                    <span class="block text-[11px] font-bold uppercase text-slate-400">Position in Line</span>
+                    <span class="text-3xl font-extrabold text-[#002B5C] tabular-nums mt-1">#${aheadCount + 1}</span>
+                  </div>
+                  <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+                    <span class="block text-[11px] font-bold uppercase text-slate-400">Students Ahead</span>
+                    <span class="text-3xl font-extrabold text-slate-800 tabular-nums mt-1">${aheadCount}</span>
+                  </div>
+                </div>
+              `}
+
+              ${!isInOffice ? `
+                <!-- Away / Need More Time Note to Doctor -->
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                      <i data-lucide="message-square-warning" class="w-4 h-4 text-[#0072CE]"></i>
+                      <span>Notify Doctor If You Are Away / Need Extra Time</span>
+                    </span>
+                  </div>
+                  ${ticket.studentDelayNote ? `
+                    <div class="text-xs bg-sky-50 text-[#002B5C] border border-sky-200 rounded-xl px-3 py-2 font-medium">
+                      Sent to Doctor: "${escapeHtml(ticket.studentDelayNote)}"
+                    </div>
+                  ` : ''}
+                  <div class="flex flex-wrap gap-1.5">
+                    <button type="button" onclick="sendStudentDelayNote('${ticket.id}', 'I am away from the building right now — need +5 mins more please.')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-sky-300 text-slate-700 transition">
+                      "I am away — need +5 mins more"
+                    </button>
+                    <button type="button" onclick="sendStudentDelayNote('${ticket.id}', 'On my way from lecture hall, arriving shortly.')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-sky-300 text-slate-700 transition">
+                      "On my way from lecture hall"
+                    </button>
+                  </div>
+                  <form onsubmit="handleCustomDelayNoteSubmit(event, '${ticket.id}')" class="flex gap-2">
+                    <input
+                      id="custom-delay-note-${ticket.id}"
+                      type="text"
+                      maxlength="140"
+                      placeholder="Type a short note to the doctor..."
+                      class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#0072CE]"
+                    />
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-[#002B5C] hover:bg-[#001B3A] text-white text-xs font-bold transition">
+                      Send
+                    </button>
+                  </form>
+                </div>
+
+                <div class="pt-2 flex justify-end">
+                  <button onclick="handleStudentLeaveQueue('${ticket.id}')" class="text-xs font-bold text-rose-600 hover:text-rose-700 px-3 py-2 rounded-xl hover:bg-rose-50 transition">
+                    Cancel &amp; Leave Waiting List
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // VIEW 2: SECURED DOCTOR PORTAL (MICROSOFT AUTO-AUTH + ACADEMIC EMAIL)
+    // =========================================================================
+    function renderDoctorView(container) {
+      const doctor = state.loggedInDoctorId
+        ? state.doctors.find(d => d.id === state.loggedInDoctorId)
+        : null;
+
+      if (!doctor) {
+        container.innerHTML = `
+          <div class="max-w-md mx-auto bg-white rounded-3xl border border-slate-200 shadow-lg overflow-hidden">
+            <div class="bg-[#002B5C] p-6 text-white text-center space-y-2">
+              <div class="w-12 h-12 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center mx-auto">
+                <i data-lucide="shield-check" class="w-6 h-6 text-sky-300"></i>
+              </div>
+              <h2 class="text-xl font-extrabold">EUI Faculty Office Hours Portal</h2>
+              <p class="text-xs text-sky-100">Authorized EUI Academic Accounts (@eui.edu.eg) Only</p>
+            </div>
+
+            <div class="p-6 space-y-5">
+              <!-- Microsoft Academic Auto-Authorization -->
+              <button
+                type="button"
+                onclick="handleMicrosoftSignIn()"
+                class="w-full py-3.5 px-4 rounded-xl bg-[#002B5C] hover:bg-[#001B3A] text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-3"
+              >
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 21 21" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
+                  <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
+                  <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
+                  <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
+                </svg>
+                <span>Sign in with Microsoft (@eui.edu.eg)</span>
+              </button>
+
+              <div class="relative flex items-center justify-center">
+                <div class="border-t border-slate-200 w-full"></div>
+                <span class="bg-white px-3 text-[11px] font-semibold text-slate-400 uppercase">Or Academic Email</span>
+                <div class="border-t border-slate-200 w-full"></div>
+              </div>
+
+              <!-- Academic Email + Passcode Form -->
+              <form onsubmit="handleDoctorEmailLogin(event)" class="space-y-4">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1.5">Academic Email</label>
+                  <input
+                    id="doctor-login-email"
+                    type="email"
+                    required
+                    placeholder="name@eui.edu.eg"
+                    class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0072CE]"
+                  />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1.5">Faculty Passcode</label>
+                  <input
+                    id="doctor-login-pin"
+                    type="password"
+                    required
+                    placeholder="••••"
+                    class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0072CE]"
+                  />
+                </div>
+                <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition">
+                  Access My Doctor Dashboard
+                </button>
+              </form>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // Authenticated Doctor Control Center
+      const waitingList = getWaitingTickets(doctor.id);
+      const calledTicket = getCalledTicket(doctor.id);
+      const inOfficeTicket = getInOfficeTicket(doctor.id);
+      const completedList = getCompletedTickets(doctor.id);
+      const skipMins = doctor.skipDurationMinutes || 5;
+
+      container.innerHTML = `
+        <!-- Top Doctor Bar -->
+        <div class="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-[#0072CE] bg-sky-50 px-2.5 py-0.5 rounded-md border border-sky-100">
+                ${escapeHtml(doctor.department)}
+              </span>
+              ${getDoctorStatusBadge(doctor.status)}
+              ${state.authProvider === 'microsoft' ? `
+                <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  <i data-lucide="badge-check" class="w-3 h-3"></i> Microsoft Verified
+                </span>
+              ` : ''}
+            </div>
+            <h1 class="text-2xl font-extrabold text-slate-900">${escapeHtml(doctor.name)}</h1>
+            <p class="text-xs text-slate-500">${escapeHtml(doctor.email)} • ${escapeHtml(doctor.office)}</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openDoctorQrModal('${doctor.id}')" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-[#002B5C] border border-sky-200 text-xs font-bold transition">
+              <i data-lucide="qr-code" class="w-4 h-4"></i>
+              <span>My Office QR Code</span>
+            </button>
+            <button onclick="openChangePasscodeModal('${doctor.id}')" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition">
+              <i data-lucide="key-round" class="w-4 h-4"></i>
+              <span>Change Passcode</span>
+            </button>
+            <button onclick="handleDoctorLogout()" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition">
+              <i data-lucide="log-out" class="w-4 h-4"></i>
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Availability & Skip Timer Controls -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-700">1. Office Availability Status</h2>
+            <div class="grid grid-cols-3 gap-2.5">
+              <button
+                onclick="setDoctorStatus('${doctor.id}', 'FREE')"
+                class="py-3 px-3 rounded-2xl border text-xs font-extrabold transition flex flex-col items-center gap-1.5 ${
+                  doctor.status === 'FREE'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
+                }"
+              >
+                <i data-lucide="door-open" class="w-5 h-5"></i>
+                <span>Free / Open</span>
+              </button>
+              <button
+                onclick="setDoctorStatus('${doctor.id}', 'BUSY')"
+                class="py-3 px-3 rounded-2xl border text-xs font-extrabold transition flex flex-col items-center gap-1.5 ${
+                  doctor.status === 'BUSY'
+                    ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-sm'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+                }"
+              >
+                <i data-lucide="user-check" class="w-5 h-5"></i>
+                <span>Busy</span>
+              </button>
+              <button
+                onclick="setDoctorStatus('${doctor.id}', 'NOT_FREE')"
+                class="py-3 px-3 rounded-2xl border text-xs font-extrabold transition flex flex-col items-center gap-1.5 ${
+                  doctor.status === 'NOT_FREE'
+                    ? 'bg-slate-800 text-white border-slate-800 shadow-sm'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                }"
+              >
+                <i data-lucide="door-closed" class="w-5 h-5"></i>
+                <span>Not Free</span>
+              </button>
+            </div>
+
+            <form onsubmit="saveDoctorStatusNote(event, '${doctor.id}')" class="flex gap-2 pt-1">
+              <input
+                id="doctor-status-note-${doctor.id}"
+                type="text"
+                maxlength="140"
+                value="${escapeHtml(doctor.statusNote || '')}"
+                placeholder="Public note for students (e.g., Back at 2:00 PM)"
+                class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#0072CE]"
+              />
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-[#002B5C] hover:bg-[#001B3A] text-white text-xs font-bold transition">
+                Save Note
+              </button>
+            </form>
+          </div>
+
+          <!-- Skip Timer & Auto-Skip Configuration -->
+          <div class="lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-700">2. Arrival &amp; Skip Timer Control</h2>
+              <span class="text-xs font-mono font-bold text-[#0072CE] bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-100">
+                Default: ${skipMins} mins
+              </span>
+            </div>
+            <p class="text-xs text-slate-500">
+              Choose how many minutes a called student has to reach your office before being skipped:
+            </p>
+            <div class="grid grid-cols-5 gap-2">
+              ${[3, 5, 7, 10, 15].map(mins => `
+                <button
+                  type="button"
+                  onclick="setDoctorSkipDuration('${doctor.id}', ${mins})"
+                  class="py-2.5 rounded-xl border text-xs font-extrabold transition ${
+                    skipMins === mins
+                      ? 'bg-[#002B5C] text-white border-[#002B5C] shadow-xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-sky-300'
+                  }"
+                >
+                  ${mins}m
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+              <div>
+                <p class="text-xs font-bold text-slate-800">Auto-Skip When Timer Reaches 00:00</p>
+                <p class="text-[11px] text-slate-500">Automatically mark expired student as No-Show</p>
+              </div>
+              <button
+                type="button"
+                onclick="toggleDoctorAutoSkip('${doctor.id}')"
+                class="px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                  doctor.autoSkipEnabled
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                }"
+              >
+                ${doctor.autoSkipEnabled ? 'Auto-Skip ON' : 'Auto-Skip OFF'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Desk & Waiting Queue Management -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Left: Active Student Desk -->
+          <div class="lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-5">
+            <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-700">3. Active Office Control</h2>
+
+            ${inOfficeTicket ? `
+              <!-- Student Currently Inside Office -->
+              <div class="p-5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-4">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold uppercase tracking-wider text-emerald-800">Student Currently Inside</span>
+                  <span data-elapsed-start="${inOfficeTicket.inOfficeAt}" class="font-mono text-sm font-extrabold text-emerald-900 bg-white px-2.5 py-1 rounded-lg border border-emerald-200 tabular-nums">
+                    ${formatElapsedDuration(inOfficeTicket.inOfficeAt)}
+                  </span>
+                </div>
+                <div>
+                  <div class="flex items-center gap-2.5">
+                    <span class="font-mono text-xl font-extrabold text-[#002B5C]">${escapeHtml(inOfficeTicket.code)}</span>
+                    <span class="text-base font-extrabold text-slate-900">${escapeHtml(inOfficeTicket.studentName)}</span>
+                  </div>
+                  <p class="text-xs text-slate-700 mt-1"><strong>Purpose:</strong> ${escapeHtml(inOfficeTicket.topic)}</p>
+                </div>
+                <button
+                  onclick="studentGetOut('${doctor.id}', '${inOfficeTicket.id}')"
+                  class="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-2"
+                >
+                  <i data-lucide="log-out" class="w-4 h-4"></i>
+                  <span>Student Get Out (Finish Session)</span>
+                </button>
+              </div>
+            ` : calledTicket ? `
+              <!-- Student Called & Walking to Office -->
+              <div class="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-4">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold uppercase tracking-wider text-amber-800">Called — Waiting for Arrival</span>
+                  <span data-deadline="${calledTicket.deadlineAt}" class="font-mono text-base font-extrabold text-amber-900 bg-white px-3 py-1 rounded-lg border border-amber-200 tabular-nums">
+                    ${formatRemainingCountdown(calledTicket.deadlineAt)}
+                  </span>
+                </div>
+                <div>
+                  <div class="flex items-center gap-2.5">
+                    <span class="font-mono text-xl font-extrabold text-[#002B5C]">${escapeHtml(calledTicket.code)}</span>
+                    <span class="text-base font-extrabold text-slate-900">${escapeHtml(calledTicket.studentName)}</span>
+                  </div>
+                  <p class="text-xs text-slate-700 mt-1"><strong>Purpose:</strong> ${escapeHtml(calledTicket.topic)}</p>
+                </div>
+
+                ${calledTicket.studentExtended ? `
+                  <div class="text-xs font-bold text-amber-900 bg-amber-100/80 px-3 py-2 rounded-xl border border-amber-200">
+                    Student used their one-time +5 mins self-extension.
+                  </div>
+                ` : ''}
+
+                ${calledTicket.studentDelayNote ? `
+                  <div class="text-xs font-semibold text-[#002B5C] bg-sky-50 px-3 py-2 rounded-xl border border-sky-200">
+                    <strong>Student Note:</strong> "${escapeHtml(calledTicket.studentDelayNote)}"
+                  </div>
+                ` : ''}
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    onclick="studentGetIn('${doctor.id}', '${calledTicket.id}')"
+                    class="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
+                  >
+                    <i data-lucide="user-check" class="w-4 h-4"></i>
+                    <span>Student Get In</span>
+                  </button>
+                  <button
+                    onclick="grantDoctorExtraFiveMinutes('${calledTicket.id}')"
+                    class="py-3 px-4 rounded-xl bg-[#0072CE] hover:bg-[#004B96] text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
+                  >
+                    <i data-lucide="clock-plus" class="w-4 h-4"></i>
+                    <span>Grant +5 Mins More</span>
+                  </button>
+                </div>
+
+                <button
+                  onclick="skipCalledStudent('${calledTicket.id}')"
+                  class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs transition flex items-center justify-center gap-1.5"
+                >
+                  <i data-lucide="skip-forward" class="w-4 h-4"></i>
+                  <span>Skip Student (No-Show)</span>
+                </button>
+              </div>
+            ` : `
+              <!-- Ready to Call Next Student -->
+              <div class="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-4">
+                <div class="w-12 h-12 rounded-2xl bg-white border border-slate-200 flex items-center justify-center mx-auto text-[#002B5C]">
+                  <i data-lucide="bell-ring" class="w-6 h-6"></i>
+                </div>
+                <div>
+                  <h3 class="text-base font-extrabold text-slate-900">Ready for Next Student</h3>
+                  <p class="text-xs text-slate-500 mt-1">
+                    ${waitingList.length > 0
+                      ? `Next in line: <strong>${escapeHtml(waitingList[0].code)}</strong> (${escapeHtml(waitingList[0].studentName)}). Calling gives them ${skipMins} minutes to arrive.`
+                      : 'No students currently waiting in your queue.'}
+                  </p>
+                </div>
+                <button
+                  onclick="callNextStudent('${doctor.id}')"
+                  ${waitingList.length === 0 ? 'disabled' : ''}
+                  class="w-full py-3.5 px-5 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2 ${
+                    waitingList.length > 0
+                      ? 'bg-[#002B5C] hover:bg-[#001B3A] text-white shadow-md'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  }"
+                >
+                  <i data-lucide="megaphone" class="w-4 h-4 text-sky-300"></i>
+                  <span>${waitingList.length > 0 ? `I'm Free Now — Call ${escapeHtml(waitingList[0].code)}` : 'Waiting List Empty'}</span>
+                </button>
+              </div>
+            `}
+          </div>
+
+          <!-- Right: Waiting Queue & Session History -->
+          <div class="lg:col-span-6 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-700">4. Waiting List (${waitingList.length})</h2>
+              <span class="text-xs text-slate-400 font-semibold">Completed Today: ${completedList.length}</span>
+            </div>
+
+            ${waitingList.length === 0 ? `
+              <div class="py-10 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                <p class="text-xs font-bold text-slate-600">No students waiting right now</p>
+              </div>
+            ` : `
+              <div class="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                ${waitingList.map((item, idx) => `
+                  <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="text-xs font-extrabold text-slate-400">#${idx + 1}</span>
+                        <span class="font-mono text-xs font-extrabold bg-[#002B5C] text-white px-2.5 py-0.5 rounded-md">
+                          ${escapeHtml(item.code)}
+                        </span>
+                        <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(item.studentName)}</span>
+                      </div>
+                      <button
+                        onclick="skipCalledStudent('${item.id}')"
+                        class="text-[11px] font-bold text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg transition"
+                        title="Remove from queue"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <p class="text-xs text-slate-600 pl-6"><strong>Purpose:</strong> ${escapeHtml(item.topic)}</p>
+                    ${item.studentDelayNote ? `
+                      <p class="text-[11px] font-semibold text-[#0072CE] pl-6">Note: "${escapeHtml(item.studentDelayNote)}"</p>
+                    ` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // VIEW 3: HALLWAY LIVE BOARD
+    // =========================================================================
+    function renderHallwayView(container) {
+      const filteredDoctors = getFilteredDoctors();
+
+      container.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-extrabold text-slate-900">EUI Hallway Live Office Board</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Live availability and digital code queue status across Egypt University of Informatics</p>
+          </div>
+          <span class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 shadow-2xs">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span>Real-Time Campus Display</span>
+          </span>
+        </div>
+
+        <!-- Faculty Filter Slider -->
+        ${renderFacultySliderHtml('hallway-faculty-slider')}
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-5">
+          ${filteredDoctors.map(doc => {
+            const waitingList = getWaitingTickets(doc.id);
+            const calledTicket = getCalledTicket(doc.id);
+            const inOfficeTicket = getInOfficeTicket(doc.id);
+
+            return `
+              <div class="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+                <div class="flex items-start justify-between gap-3">
+                  <div>
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-[#0072CE]">${escapeHtml(doc.department)}</span>
+                    <h2 class="text-xl font-extrabold text-slate-900 mt-0.5">${escapeHtml(doc.name)}</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(doc.office)}</p>
+                  </div>
+                  ${getDoctorStatusBadge(doc.status)}
+                </div>
+
+                ${doc.statusNote ? `
+                  <p class="text-xs text-slate-600 bg-slate-50 rounded-xl px-3.5 py-2 border border-slate-100">
+                    ${escapeHtml(doc.statusNote)}
+                  </p>
+                ` : ''}
+
+                <div class="grid grid-cols-3 gap-3">
+                  <div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-100 text-center">
+                    <span class="block text-[10px] font-bold uppercase text-slate-500">In Office</span>
+                    <span class="block font-mono text-lg font-extrabold text-[#002B5C] mt-0.5">
+                      ${inOfficeTicket ? escapeHtml(inOfficeTicket.code) : '—'}
+                    </span>
+                  </div>
+                  <div class="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 text-center">
+                    <span class="block text-[10px] font-bold uppercase text-amber-800">Called Now</span>
+                    <span class="block font-mono text-lg font-extrabold text-amber-700 mt-0.5">
+                      ${calledTicket ? escapeHtml(calledTicket.code) : '—'}
+                    </span>
+                    ${calledTicket ? `
+                      <span data-deadline="${calledTicket.deadlineAt}" class="block font-mono text-[11px] font-bold text-amber-900 tabular-nums">
+                        ${formatRemainingCountdown(calledTicket.deadlineAt)}
+                      </span>
+                    ` : ''}
+                  </div>
+                  <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+                    <span class="block text-[10px] font-bold uppercase text-slate-500">Waiting</span>
+                    <span class="block text-lg font-extrabold text-slate-800 tabular-nums mt-0.5">${waitingList.length}</span>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // STUDENT ACTIONS
+    // =========================================================================
+    window.selectDoctorForQrCheckIn = function (doctorId) {
+      state.selectedDoctorIdForStudent = doctorId;
+      renderCurrentView();
+    };
+
+    window.clearSelectedDoctorForStudent = function () {
+      state.selectedDoctorIdForStudent = null;
+      const url = new URL(window.location.href);
+      url.searchParams.delete('doctor');
+      url.hash = '';
+      try { window.history.replaceState({}, '', url.toString()); } catch (_) {}
+      renderCurrentView();
+    };
+
+    window.handleStudentCheckIn = async function (event, doctorId) {
+      event.preventDefault();
+      const doctor = state.doctors.find(d => d.id === doctorId);
+      if (!doctor) return;
+
+      if (doctor.status === 'NOT_FREE') {
+        showToast('Office Closed', 'This professor is currently not accepting new codes.', 'warning');
+        return;
+      }
+
+      const nameInput = document.getElementById('student-name-input');
+      const purposeInput = document.getElementById('student-purpose-input');
+      const studentName = (nameInput?.value || '').trim();
+      const topic = (purposeInput?.value || '').trim();
+
+      if (!studentName || !topic) {
+        showToast('Missing Details', 'Please enter your full name and purpose of the meeting.', 'warning');
+        return;
+      }
+
+      const ticketNum = doctor.nextTicketNumber || 101;
+      const code = `${doctor.prefix}-${ticketNum}`;
+
+      await updateDoctorFields(doctor.id, {
+        nextTicketNumber: ticketNum + 1
+      });
+
+      const newTicketId = await createTicketDoc({
+        doctorId: doctor.id,
+        code,
+        studentName,
+        topic,
+        status: 'WAITING',
+        createdAt: Date.now(),
+        calledAt: null,
+        deadlineAt: null,
+        inOfficeAt: null,
+        completedAt: null,
+        studentExtended: false,
+        doctorExtendedCount: 0,
+        studentDelayNote: ''
+      });
+
+      state.activeStudentTicketId = newTicketId;
+      localStorage.setItem('eui_active_ticket_id', newTicketId);
+      showToast(`Digital Code ${code} Issued`, `You are now in ${doctor.name}'s waiting list.`, 'success');
+      renderCurrentView();
+    };
+
+    window.handleStudentExtendFiveMinutes = async function (ticketId) {
+      const ticket = state.tickets.find(t => t.id === ticketId);
+      if (!ticket || ticket.status !== 'CALLED') return;
+
+      if (ticket.studentExtended) {
+        showToast('Extension Already Used', 'You can only extend your arrival timer by +5 minutes once.', 'warning');
+        return;
+      }
+
+      const baseTime = Math.max(ticket.deadlineAt || Date.now(), Date.now());
+      const newDeadline = baseTime + 5 * 60 * 1000;
+
+      await updateTicketFields(ticketId, {
+        deadlineAt: newDeadline,
+        studentExtended: true
+      });
+
+      showToast('+5 Minutes Added', 'Your arrival countdown was extended once by 5 minutes.', 'success');
+    };
+
+    window.sendStudentDelayNote = async function (ticketId, noteText) {
+      const cleanNote = String(noteText || '').trim();
+      if (!cleanNote) return;
+      await updateTicketFields(ticketId, {
+        studentDelayNote: cleanNote
+      });
+      showToast('Note Sent to Doctor', 'The professor can now see your message.', 'info');
+    };
+
+    window.handleCustomDelayNoteSubmit = async function (event, ticketId) {
+      event.preventDefault();
+      const input = document.getElementById(`custom-delay-note-${ticketId}`);
+      const val = (input?.value || '').trim();
+      if (!val) return;
+      await window.sendStudentDelayNote(ticketId, val);
+      if (input) input.value = '';
+    };
+
+    window.handleStudentLeaveQueue = async function (ticketId) {
+      await updateTicketFields(ticketId, {
+        status: 'NO_SHOW',
+        completedAt: Date.now()
+      });
+      state.activeStudentTicketId = null;
+      localStorage.removeItem('eui_active_ticket_id');
+      showToast('Left Waiting List', 'Your digital code has been cancelled.', 'info');
+      renderCurrentView();
+    };
+
+    window.handleStudentResetTicket = function () {
+      state.activeStudentTicketId = null;
+      state.selectedDoctorIdForStudent = null;
+      localStorage.removeItem('eui_active_ticket_id');
+      renderCurrentView();
+    };
+
+    // =========================================================================
+    // DOCTOR AUTHENTICATION & CONTROLS
+    // =========================================================================
+    window.handleMicrosoftSignIn = async function () {
+      if (!auth) {
+        showToast(
+          'Live Microsoft OAuth Requires Deployed Domain',
+          'Please sign in using your @eui.edu.eg academic email and passcode below in preview mode.',
+          'info'
+        );
+        return;
+      }
+
+      try {
+        const provider = new OAuthProvider('microsoft.com');
+        provider.setCustomParameters({
+          tenant: 'common',
+          domain_hint: 'eui.edu.eg',
+          prompt: 'select_account'
+        });
+        const result = await signInWithPopup(auth, provider);
+        const msProfile = (result.user?.providerData || []).find(p => p.providerId === 'microsoft.com');
+        const email = (msProfile?.email || result.user?.email || '').trim().toLowerCase();
+
+        if (!email.endsWith('@eui.edu.eg')) {
+          await signOut(auth);
+          await signInAnonymously(auth);
+          showToast('Access Denied', 'Only official @eui.edu.eg academic accounts are permitted.', 'danger');
+          return;
+        }
+
+        const matchedDoctor = state.doctors.find(d => (d.email || '').toLowerCase() === email);
+        if (!matchedDoctor) {
+          await signOut(auth);
+          await signInAnonymously(auth);
+          showToast('Not Registered', 'This @eui.edu.eg email is not listed in the faculty roster.', 'danger');
+          return;
+        }
+
+        state.oauthProfile = { email, displayName: result.user?.displayName || matchedDoctor.name };
+        state.loggedInDoctorId = matchedDoctor.id;
+        state.authProvider = 'microsoft';
+        showToast('Microsoft Signed In', `Welcome, ${matchedDoctor.name}.`, 'success');
+        renderCurrentView();
+      } catch (err) {
+        console.warn('Microsoft OAuth popup note:', err);
+        showToast(
+          'Microsoft Sign-In Notice',
+          'Use your @eui.edu.eg email and faculty passcode below if popup sign-in is blocked in this sandbox.',
+          'warning'
+        );
+      }
+    };
+
+    window.handleDoctorEmailLogin = async function (event) {
+      event.preventDefault();
+      const emailInput = document.getElementById('doctor-login-email');
+      const pinInput = document.getElementById('doctor-login-pin');
+      const email = (emailInput?.value || '').trim().toLowerCase();
+      const rawPin = (pinInput?.value || '').trim();
+
+      if (!email.endsWith('@eui.edu.eg')) {
+        showToast('Academic Email Required', 'Please enter a valid @eui.edu.eg faculty email address.', 'danger');
+        return;
+      }
+
+      const lockInfo = state.failedLoginAttempts[email] || { count: 0, lockedUntil: 0 };
+      if (lockInfo.lockedUntil > Date.now()) {
+        const secs = Math.ceil((lockInfo.lockedUntil - Date.now()) / 1000);
+        showToast('Temporarily Locked', `Too many failed attempts. Try again in ${secs}s.`, 'danger');
+        return;
+      }
+
+      const doctor = state.doctors.find(d => (d.email || '').toLowerCase() === email);
+      if (!doctor) {
+        showToast('Unauthorized Email', 'No faculty profile matches this @eui.edu.eg address.', 'danger');
+        return;
+      }
+
+      const candidateHash = hashPasscode(doctor.id, rawPin);
+      if (candidateHash !== doctor.pinHash) {
+        const newCount = lockInfo.count + 1;
+        state.failedLoginAttempts[email] = {
+          count: newCount,
+          lockedUntil: newCount >= 3 ? Date.now() + 30000 : 0
+        };
+        showToast(
+          'Incorrect Passcode',
+          newCount >= 3 ? 'Locked for 30 seconds after 3 failed attempts.' : `Invalid passcode (${newCount}/3 attempts).`,
+          'danger'
+        );
+        return;
+      }
+
+      delete state.failedLoginAttempts[email];
+      state.loggedInDoctorId = doctor.id;
+      state.authProvider = 'email';
+      showToast('Signed In', `Welcome, ${doctor.name}.`, 'success');
+      renderCurrentView();
+    };
+
+    window.handleDoctorLogout = async function () {
+      state.loggedInDoctorId = null;
+      state.authProvider = null;
+      state.oauthProfile = null;
+      if (auth && auth.currentUser && !auth.currentUser.isAnonymous) {
+        try {
+          await signOut(auth);
+          await signInAnonymously(auth);
+        } catch (err) {
+          console.warn('Sign out note:', err);
+        }
+      }
+      showToast('Signed Out', 'You have exited the Doctor Portal.', 'info');
+      renderCurrentView();
+    };
+
+    window.setDoctorStatus = async function (doctorId, status) {
+      await updateDoctorFields(doctorId, { status });
+      const labels = { FREE: 'Free / Open', BUSY: 'Busy', NOT_FREE: 'Not Free (Closed)' };
+      showToast('Office Status Updated', `Your status is now ${labels[status] || status}.`, 'success');
+    };
+
+    window.saveDoctorStatusNote = async function (event, doctorId) {
+      event.preventDefault();
+      const input = document.getElementById(`doctor-status-note-${doctorId}`);
+      await updateDoctorFields(doctorId, { statusNote: (input?.value || '').trim() });
+      showToast('Note Saved', 'Your public status note has been updated.', 'success');
+    };
+
+    window.setDoctorSkipDuration = async function (doctorId, mins) {
+      await updateDoctorFields(doctorId, { skipDurationMinutes: mins });
+      showToast('Skip Timer Updated', `Called students now have ${mins} minutes to arrive.`, 'info');
+    };
+
+    window.toggleDoctorAutoSkip = async function (doctorId) {
+      const doctor = state.doctors.find(d => d.id === doctorId);
+      if (!doctor) return;
+      const nextVal = !doctor.autoSkipEnabled;
+      await updateDoctorFields(doctorId, { autoSkipEnabled: nextVal });
+      showToast(
+        nextVal ? 'Auto-Skip Enabled' : 'Auto-Skip Disabled',
+        nextVal ? 'Expired called codes will skip automatically at 00:00.' : 'Manual skip control active.',
+        'info'
+      );
+    };
+
+    window.callNextStudent = async function (doctorId) {
+      const doctor = state.doctors.find(d => d.id === doctorId);
+      if (!doctor) return;
+      if (getCalledTicket(doctorId) || getInOfficeTicket(doctorId)) {
+        showToast('Active Student Present', 'Finish or skip the current student before calling the next one.', 'warning');
+        return;
+      }
+
+      const waiting = getWaitingTickets(doctorId);
+      if (waiting.length === 0) return;
+
+      const nextTicket = waiting[0];
+      const mins = doctor.skipDurationMinutes || 5;
+      const now = Date.now();
+
+      await updateTicketFields(nextTicket.id, {
+        status: 'CALLED',
+        calledAt: now,
+        deadlineAt: now + mins * 60 * 1000
+      });
+
+      await updateDoctorFields(doctorId, { status: 'FREE' });
+      showToast(`Called ${nextTicket.code}`, `${nextTicket.studentName} has ${mins} minutes to arrive.`, 'success');
+    };
+
+    window.grantDoctorExtraFiveMinutes = async function (ticketId) {
+      const ticket = state.tickets.find(t => t.id === ticketId);
+      if (!ticket || ticket.status !== 'CALLED') return;
+
+      const baseTime = Math.max(ticket.deadlineAt || Date.now(), Date.now());
+      const newDeadline = baseTime + 5 * 60 * 1000;
+      const nextCount = (ticket.doctorExtendedCount || 0) + 1;
+
+      await updateTicketFields(ticketId, {
+        deadlineAt: newDeadline,
+        doctorExtendedCount: nextCount
+      });
+
+      showToast('+5 Mins Granted', `Added 5 extra minutes for ${ticket.studentName} (${ticket.code}).`, 'success');
+    };
+
+    window.studentGetIn = async function (doctorId, ticketId) {
+      await updateTicketFields(ticketId, {
+        status: 'IN_OFFICE',
+        inOfficeAt: Date.now()
+      });
+      await updateDoctorFields(doctorId, { status: 'BUSY' });
+      showToast('Student Entered Office', 'Session timer started and status set to Busy.', 'success');
+    };
+
+    window.studentGetOut = async function (doctorId, ticketId) {
+      await updateTicketFields(ticketId, {
+        status: 'COMPLETED',
+        completedAt: Date.now()
+      });
+      await updateDoctorFields(doctorId, { status: 'FREE' });
+      showToast('Session Completed', 'Student stepped out and your office status is back to Free.', 'success');
+    };
+
+    window.skipCalledStudent = async function (ticketId) {
+      await updateTicketFields(ticketId, {
+        status: 'NO_SHOW',
+        completedAt: Date.now()
+      });
+      showToast('Student Skipped', 'Removed from active queue.', 'warning');
+    };
+
+    // =========================================================================
+    // MODALS: QR DOOR POSTER, CAMERA QR SCANNER & PASSCODE CHANGE
+    // =========================================================================
+    window.closeModal = function () {
+      stopQrCamera();
+      const backdrop = document.getElementById('modal-backdrop');
+      if (backdrop) backdrop.classList.add('hidden');
+    };
+
+    window.closeModalOnBackdrop = function (event) {
+      if (event.target && event.target.id === 'modal-backdrop') {
+        closeModal();
+      }
+    };
+
+    window.openDoctorQrModal = function (doctorId) {
+      const doctor = state.doctors.find(d => d.id === doctorId);
+      if (!doctor) return;
+
+      // The portal's public link: the door code opens it straight on this doctor's queue.
+      const qrTargetUrl = `${PUBLIC_PORTAL_URL}#doctor-${doctor.id}`;
+
+      const backdrop = document.getElementById('modal-backdrop');
+      const content = document.getElementById('modal-content');
+      content.innerHTML = `
+        <div id="qr-print-area" class="p-6 text-center space-y-4">
+          <div class="flex justify-center">${getEuiLogoHtml('sm')}</div>
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#0072CE]">${escapeHtml(doctor.department)}</span>
+            <h3 class="text-xl font-extrabold text-slate-900 mt-0.5">${escapeHtml(doctor.name)}</h3>
+            <p class="text-xs text-slate-500">${escapeHtml(doctor.office)}</p>
+          </div>
+          <div id="doctor-qr-canvas" class="w-48 h-48 mx-auto p-3 bg-white rounded-2xl border-2 border-slate-200 flex items-center justify-center"></div>
+          <p class="text-xs text-slate-600 max-w-xs mx-auto">
+            Scan this QR code with your phone camera to receive your digital office hours code.
+          </p>
+        </div>
+        <div class="px-6 pb-6 flex items-center gap-2">
+          <button onclick="window.print()" class="flex-1 py-2.5 px-4 rounded-xl bg-[#002B5C] hover:bg-[#001B3A] text-white text-xs font-bold transition flex items-center justify-center gap-2">
+            <i data-lucide="printer" class="w-4 h-4"></i>
+            <span>Print Door Sign</span>
+          </button>
+          <button onclick="closeModal()" class="py-2.5 px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold transition">
+            Close
+          </button>
+        </div>
+      `;
+
+      backdrop.classList.remove('hidden');
+      const qrBox = document.getElementById('doctor-qr-canvas');
+      if (qrBox && typeof QRCode !== 'undefined') {
+        new QRCode(qrBox, {
+          text: qrTargetUrl,
+          width: 168,
+          height: 168,
+          colorDark: '#002B5C',
+          colorLight: '#ffffff'
+        });
+      }
+      if (window.lucide) window.lucide.createIcons();
+    };
+
+    function stopQrCamera() {
+      if (qrScanInterval) {
+        clearInterval(qrScanInterval);
+        qrScanInterval = null;
+      }
+      if (activeCameraStream) {
+        activeCameraStream.getTracks().forEach(t => t.stop());
+        activeCameraStream = null;
+      }
+    }
+
+    window.openQrScannerModal = async function () {
+      const backdrop = document.getElementById('modal-backdrop');
+      const content = document.getElementById('modal-content');
+      content.innerHTML = `
+        <div class="p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-slate-900">Scan Professor Office QR Code</h3>
+            <button onclick="closeModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <div class="relative rounded-2xl overflow-hidden bg-slate-900 aspect-video flex items-center justify-center">
+            <video id="qr-video-preview" class="w-full h-full object-cover" playsinline muted></video>
+            <div id="qr-camera-status" class="absolute inset-0 flex items-center justify-center text-xs text-white/90 bg-slate-900/70 px-4 text-center">
+              Starting camera...
+            </div>
+          </div>
+          <div class="pt-1">
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">Or Select Professor Directly</label>
+            <div class="flex gap-2">
+              <select id="manual-qr-doctor-select" class="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 text-xs bg-white">
+                ${state.doctors.map(d => `<option value="${d.id}">${escapeHtml(d.name)} (${escapeHtml(d.prefix)})</option>`).join('')}
+              </select>
+              <button onclick="confirmManualQrSelect()" class="px-4 py-2.5 rounded-xl bg-[#002B5C] text-white text-xs font-bold">
+                Open
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      backdrop.classList.remove('hidden');
+      if (window.lucide) window.lucide.createIcons();
+
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Camera unavailable');
+        }
+        activeCameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' }
+        });
+        const video = document.getElementById('qr-video-preview');
+        const statusOverlay = document.getElementById('qr-camera-status');
+        if (video) {
+          video.srcObject = activeCameraStream;
+          await video.play();
+          if (statusOverlay) statusOverlay.classList.add('hidden');
+        }
+
+        if ('BarcodeDetector' in window) {
+          const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+          qrScanInterval = setInterval(async () => {
+            if (!video || video.readyState < 2) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes && codes.length > 0) {
+                const rawVal = codes[0].rawValue || '';
+                let matchedDocId = null;
+                if (rawVal.includes('#doctor-')) {
+                  matchedDocId = rawVal.split('#doctor-')[1];
+                } else if (rawVal.includes('doctor=')) {
+                  const u = new URL(rawVal);
+                  matchedDocId = u.searchParams.get('doctor');
+                } else {
+                  const byId = state.doctors.find(d => d.id === rawVal.trim());
+                  if (byId) matchedDocId = byId.id;
+                }
+                if (matchedDocId) {
+                  closeModal();
+                  selectDoctorForQrCheckIn(matchedDocId);
+                }
+              }
+            } catch (_) {}
+          }, 450);
+        }
+      } catch (err) {
+        const statusOverlay = document.getElementById('qr-camera-status');
+        if (statusOverlay) {
+          statusOverlay.textContent = 'Camera access unavailable in this browser — select your professor below.';
+        }
+      }
+    };
+
+    window.confirmManualQrSelect = function () {
+      const sel = document.getElementById('manual-qr-doctor-select');
+      const docId = sel?.value;
+      closeModal();
+      if (docId) selectDoctorForQrCheckIn(docId);
+    };
+
+    window.openChangePasscodeModal = function (doctorId) {
+      const backdrop = document.getElementById('modal-backdrop');
+      const content = document.getElementById('modal-content');
+      content.innerHTML = `
+        <form onsubmit="handleSaveNewPasscode(event, '${doctorId}')" class="p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-slate-900">Change My Faculty Passcode</h3>
+            <button type="button" onclick="closeModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">New Passcode (4–12 characters)</label>
+            <input
+              id="new-faculty-passcode"
+              type="password"
+              required
+              minlength="4"
+              maxlength="12"
+              placeholder="Enter new passcode"
+              class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0072CE]"
+            />
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">
+              Cancel
+            </button>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-[#002B5C] text-white text-xs font-bold">
+              Update Passcode
+            </button>
+          </div>
+        </form>
+      `;
+      backdrop.classList.remove('hidden');
+      if (window.lucide) window.lucide.createIcons();
+    };
+
+    window.handleSaveNewPasscode = async function (event, doctorId) {
+      event.preventDefault();
+      const input = document.getElementById('new-faculty-passcode');
+      const raw = (input?.value || '').trim();
+      if (raw.length < 4) {
+        showToast('Too Short', 'Passcode must be at least 4 characters.', 'warning');
+        return;
+      }
+      await updateDoctorFields(doctorId, {
+        pinHash: hashPasscode(doctorId, raw)
+      });
+      closeModal();
+      showToast('Passcode Updated', 'Your faculty passcode has been updated.', 'success');
+    };
+
+    // --- BOOTSTRAP ---
+    if (document.readyState === 'complete') {
+      initApp();
+    } else {
+      window.addEventListener('load', initApp);
+    }
+  </script>
+</body>
+</html>
